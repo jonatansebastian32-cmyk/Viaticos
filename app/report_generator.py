@@ -5,6 +5,7 @@ import pandas as pd
 import os
 import webbrowser
 from tkinter import messagebox
+# --- !! CORRECCIÓN DE IMPORTACIÓN !! ---
 from app.ui_utils import format_currency
 
 

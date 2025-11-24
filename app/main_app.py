@@ -5,13 +5,14 @@ import datetime
 import os
 import webbrowser
 import shutil
+import sqlite3
 
-# Importar las clases y funciones de los módulos
+# --- CORRECCIÓN DE IMPORTACIÓN ---
 from app.database_manager import DatabaseManager
 from app.report_generator import ReportGenerator
 from app.ui_utils import format_currency, aplicar_colores_tabla, setup_directorios_y_logo
 
-# Importaciones de librerías externas (dependencias)
+# Importaciones de librerías externas
 try:
     import ttkbootstrap as ttk
     from ttkbootstrap.constants import *
@@ -22,8 +23,6 @@ try:
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 except ImportError:
-    # Se incluye messagebox aquí para que la ventana pueda reportar errores antes de la carga completa
-    # El usuario debe asegurar que estas librerías estén instaladas.
     pass
 
 
@@ -32,44 +31,31 @@ class AppControlViaticos(ttk.Window):
     def __init__(self):
         super().__init__(themename="litera")
 
-        # 1. Setup de Rutas
-        self.script_dir = os.path.dirname(os.path.abspath(__file__))
-        self.data_folder_name = "datos_app_VIATICOS"
-        self.project_root = os.path.abspath(os.path.join(self.script_dir, os.pardir))
+        # --- LÓGICA DE LOGIN REFACTORIZADA ---
+        # 1. Configuración inicial de la ventana
+        self.title("Gestión de Viáticos - Iniciar Sesión")
+        self.geometry("400x300")  # Tamaño inicial para login
 
-        self.persistent_storage_dir = os.path.join(self.project_root, self.data_folder_name)
-        self.logo_file_name = "logo_planelec.png"
-        self.db_name = os.path.join(self.persistent_storage_dir, "viaticos.db")
-        self.facturas_folder = os.path.join(self.persistent_storage_dir, "facturas")
-        self.logo_path_fuente = os.path.join(self.project_root, "assets", self.logo_file_name)
-        self.logo_path_destino = os.path.join(self.persistent_storage_dir, self.logo_file_name)
+        # 2. Setup de Rutas y DB
+        self.setup_rutas_y_db()
 
-        # 2. Inicializar Gestores y Configurar Rutas
-        try:
-            final_logo_path = setup_directorios_y_logo(
-                self.persistent_storage_dir, self.facturas_folder, self.logo_path_fuente, self.logo_path_destino,
-                self.logo_file_name
-            )
-            self.db = DatabaseManager(self.db_name)
-        except Exception as e:
-            messagebox.showerror("Error Fatal", f"No se pudo inicializar la aplicación o la base de datos: {e}")
-            self.quit()
+        if not hasattr(self, 'db'):
+            self.quit()  # Salir si la DB falló
+            return
 
         # 3. Inicializar Estado de la App y Reportes
         self.admin_name = self.db.get_config()
-        self.reports = ReportGenerator(self.admin_name, final_logo_path)
+        self.reports = ReportGenerator(self.admin_name, self.final_logo_path)
 
-        self.title("Gestión de Viáticos Planelec")
-        self.geometry("1400x800")
-        self.minsize(1200, 700)
+        self._center_window(width=400, height=300)
 
-        # Variables de estado
+        # 4. Variables de estado
         self.ruta_factura_seleccionada = None
         self.ventana_editar_gasto = None
         self.ventana_editar_ingreso = None
         self.ventana_editar_viatico = None
         self.ventana_reembolso = None
-        self.login_window = None
+        self.login_frame = None  # Frame para el login
         self.figura_grafica = None
         self.ax_grafica = None
         self.canvas_grafica = None
@@ -78,11 +64,44 @@ class AppControlViaticos(ttk.Window):
         self.mapa_viaticos_galeria = {}
         self.mapa_viaticos_visualizar = {}
 
-        self.setup_styles()
-        self.crear_widgets()
-
         self.user_level = None
+
+        # 5. Iniciar con la UI de login
         self.crear_ventana_login()
+
+    def setup_rutas_y_db(self):
+        """Inicializa todas las rutas y el gestor de DB."""
+        try:
+            self.script_dir = os.path.dirname(os.path.abspath(__file__))  # 'app'
+            self.data_folder_name = "datos_app_VIATICOS"
+            self.project_root = os.path.abspath(os.path.join(self.script_dir, os.pardir))  # 'Viaticos_App'
+
+            self.persistent_storage_dir = os.path.join(self.project_root, self.data_folder_name)
+            self.logo_file_name = "logo_planelec.png"
+            self.db_name = os.path.join(self.persistent_storage_dir, "viaticos.db")
+            self.facturas_folder = os.path.join(self.persistent_storage_dir, "facturas")
+
+            self.logo_path_fuente = os.path.join(self.script_dir, "assets", self.logo_file_name)
+            self.logo_path_destino = os.path.join(self.persistent_storage_dir, self.logo_file_name)
+
+            self.final_logo_path = setup_directorios_y_logo(
+                self.persistent_storage_dir, self.facturas_folder, self.logo_path_fuente, self.logo_path_destino,
+                self.logo_file_name
+            )
+            self.db = DatabaseManager(self.db_name)
+
+        except Exception as e:
+            messagebox.showerror("Error Fatal", f"No se pudo inicializar la aplicación o la base de datos: {e}")
+            # No se llama a self.quit() aquí, se maneja en __init__
+
+    def _center_window(self, width, height):
+        """Centra la ventana principal en la pantalla."""
+        self.update_idletasks()
+        screen_width = self.winfo_screenwidth()
+        screen_height = self.winfo_screenheight()
+        x = (screen_width // 2) - (width // 2)
+        y = (screen_height // 2) - (height // 2)
+        self.geometry(f'{width}x{height}+{x}+{y}')
 
     def setup_styles(self):
         self.style.configure("Treeview", rowheight=25, font=("Segoe UI", 9))
@@ -101,61 +120,73 @@ class AppControlViaticos(ttk.Window):
         page.tkraise()
 
     def crear_ventana_login(self):
-        self.login_window = Toplevel(self)
-        self.login_window.title("Inicio de Sesión")
-        self.login_window.geometry("350x200")
-        self.login_window.transient(self)
-        self.login_window.grab_set()
+        """Crea la UI de login DENTRO de la ventana principal."""
+        self.login_frame = ttk.Frame(self, padding=20)
+        self.login_frame.pack(fill="both", expand=True, padx=20, pady=20)
 
-        self.login_window.update_idletasks()
-        x = self.winfo_x() + (self.winfo_width() // 2) - (self.login_window.winfo_width() // 2)
-        y = self.winfo_y() + (self.winfo_height() // 2) - (self.login_window.winfo_height() // 2)
-        self.login_window.geometry(f"+{x}+{y}")
+        # Centrar el contenido del login
+        self.login_frame.columnconfigure(0, weight=1)
+        self.login_frame.rowconfigure(0, weight=1)
 
-        frame = ttk.Frame(self.login_window, padding=20)
-        frame.pack(fill="both", expand=True)
+        form_frame = ttk.Frame(self.login_frame)
+        form_frame.grid(row=0, column=0)
 
-        ttk.Label(frame, text="Usuario:", font=("Segoe UI", 10)).pack(anchor='w')
-        self.login_user_entry = ttk.Entry(frame, width=30)
+        ttk.Label(form_frame, text="Inicio de Sesión", font=("Segoe UI", 16, "bold")).pack(pady=10)
+
+        ttk.Label(form_frame, text="Usuario:", font=("Segoe UI", 10)).pack(anchor='w')
+        self.login_user_entry = ttk.Entry(form_frame, width=30)
         self.login_user_entry.pack(fill='x', pady=5)
+        self.login_user_entry.focus_set()
 
-        ttk.Label(frame, text="Contraseña:", font=("Segoe UI", 10)).pack(anchor='w')
-        self.login_pass_entry = ttk.Entry(frame, width=30, show="*")
+        ttk.Label(form_frame, text="Contraseña:", font=("Segoe UI", 10)).pack(anchor='w')
+        self.login_pass_entry = ttk.Entry(form_frame, width=30, show="*")
         self.login_pass_entry.pack(fill='x', pady=5)
         self.login_pass_entry.bind("<Return>", self.verificar_login)
 
-        btn_login = ttk.Button(frame, text="Ingresar", command=self.verificar_login, bootstyle=SUCCESS)
+        btn_login = ttk.Button(form_frame, text="Ingresar", command=self.verificar_login, bootstyle=SUCCESS)
         btn_login.pack(pady=10, fill='x')
-
-        def no_cerrar():
-            messagebox.showwarning("Acceso Requerido", "Debe iniciar sesión para usar la aplicación.",
-                                   parent=self.login_window)
-
-        self.login_window.protocol("WM_DELETE_WINDOW", no_cerrar)
 
     def verificar_login(self, event=None):
         usuario = self.login_user_entry.get()
         password = self.login_pass_entry.get()
 
-        if usuario == "admin" and password == "admin123":
-            self.user_level = "admin"
-        elif usuario == "user" and password == "user123":
-            self.user_level = "user"
-        else:
-            messagebox.showerror("Error", "Usuario o contraseña incorrectos.", parent=self.login_window)
-            return
-
-        self.login_window.destroy()
-        self.deiconify()
-
         try:
-            self.configurar_sidebar_por_permisos()
-            self.load_config()
-            self.actualizar_toda_la_app()
+            rol = self.db.verificar_login(usuario, password)
+
+            if rol:
+                self.user_level = rol  # rol será 'admin' o 'user'
+            else:
+                messagebox.showerror("Error", "Usuario o contraseña incorrectos.", parent=self)
+                return
+
+            # --- ¡ÉXITO! Destruir UI de login y construir la app ---
+            self.login_frame.destroy()
+            self.construir_app_principal()
+
         except Exception as e:
             messagebox.showerror("Error de Carga", f"No se pudo cargar los datos iniciales o permisos: {e}")
 
+    def construir_app_principal(self):
+        """Llamada DESPUÉS del login. Construye la UI principal."""
+        # 1. Ajustar la ventana al tamaño de la app
+        self.title("Gestión de Viáticos Planelec")
+        self.geometry("1400x800")
+        self.minsize(1200, 700)
+        self._center_window(1400, 800)
+
+        # 2. Configurar estilos y crear widgets
+        self.setup_styles()
+        self.crear_widgets()  # ¡Esta función ahora se llama AQUÍ!
+
+        # 3. Cargar datos y configurar permisos
+        self.configurar_sidebar_por_permisos()
+        self.load_config()
+        self.actualizar_toda_la_app()
         self.show_page("dashboard")
+
+    # -----------------------------------------------------------------
+    # --- DESDE AQUÍ, EL CÓDIGO ES EL MISMO QUE TE PASÉ ANTES ---
+    # -----------------------------------------------------------------
 
     def configurar_sidebar_por_permisos(self):
         if self.user_level == "user":
@@ -164,6 +195,9 @@ class AppControlViaticos(ttk.Window):
             self.btn_reportes_admin.pack_forget()
             self.label_header_user.config(text=f"Usuario: user (Estándar)")
         else:
+            self.btn_fondos.pack(fill="x", pady=2, ipady=5)
+            self.btn_gestion.pack(fill="x", pady=2, ipady=5)
+            self.btn_reportes_admin.pack(fill="x", pady=2, ipady=5)
             self.label_header_user.config(text=f"Usuario: Admin")
 
     def load_config(self):
@@ -204,12 +238,14 @@ class AppControlViaticos(ttk.Window):
 
             self.actualizar_vista_gastos()
             self.actualizar_saldos_y_dashboard()
+            self.actualizar_graficas()
             if self.user_level == 'admin':
                 self.cargar_tablas_admin()
         except Exception as e:
             messagebox.showerror("Error de Tema", f"No se pudo cambiar el tema.\n{e}")
 
     def crear_widgets(self):
+        """Crea toda la UI principal (Header, Sidebar, Páginas)."""
         header_frame = ttk.Frame(self, height=50, bootstyle=PRIMARY)
         header_frame.pack(side="top", fill="x")
         header_frame.pack_propagate(False)
@@ -291,6 +327,7 @@ class AppControlViaticos(ttk.Window):
         self.crear_pagina_configuracion(self.pages["configuracion"])
 
     # --- 8 FUNCIONES PARA CREAR CADA PÁGINA ---
+    # ... (Pega tus 8 funciones `crear_pagina_...` aquí) ...
 
     def crear_pagina_dashboard(self, page):
         ttk.Label(page, text="Dashboard Principal", font=("Segoe UI", 16, "bold")).pack(pady=10)
@@ -385,7 +422,6 @@ class AppControlViaticos(ttk.Window):
         self.tree_gastos.column('Metodo', width=90, anchor="center")
         self.tree_gastos.column('Facturado', width=70, anchor="center");
         self.tree_gastos.column('Factura', width=100)
-        self.tree_gastos.tag_configure('gasto_row', foreground='red');
         self.tree_gastos.pack(fill="both", expand=True)
         frame_botones_tabla = ttk.Frame(page);
         frame_botones_tabla.pack(fill="x", pady=10)
@@ -639,12 +675,16 @@ class AppControlViaticos(ttk.Window):
         btn_toggle_theme.pack(fill='x', pady=5)
 
     # --- MÉTODOS DE CONTROL (CONTROLADORES) ---
-    def actualizar_toda_la_app(self):
+
+    def actualizar_toda_la_app(self, id_viatico_a_seleccionar=None):
+        """Actualiza todos los componentes de la UI, intentando mantener la selección del viático si se provee."""
         print("Actualizando toda la app...")
         self.actualizar_saldos_y_dashboard()
         if self.user_level == 'admin':
             self.cargar_tablas_admin()
-        self.cargar_viaticos_dropdowns()
+
+        self.cargar_viaticos_dropdowns(id_a_seleccionar=id_viatico_a_seleccionar)
+
         self.actualizar_graficas()
 
     def registrar_ingreso_admin(self, concepto_reembolso=None, monto_reembolso=None, fuente_reembolso=None):
@@ -670,7 +710,8 @@ class AppControlViaticos(ttk.Window):
                 self.entry_admin_ingreso_monto.delete(0, 'end')
                 messagebox.showinfo("Éxito", "Ingreso a Caja Principal registrado.")
 
-            self.actualizar_toda_la_app()
+            id_viatico_actual = self.mapa_viaticos_visualizar.get(self.combo_viatico_visualizar.get())
+            self.actualizar_toda_la_app(id_viatico_a_seleccionar=id_viatico_actual)
 
         except ValueError:
             messagebox.showerror("Monto Inválido", "El monto debe ser un número positivo.")
@@ -681,23 +722,17 @@ class AppControlViaticos(ttk.Window):
         try:
             data = self.db.get_dashboard_data()
 
-            saldo_neto_banco = data["saldo_neto_banco"]
-            saldo_neto_efectivo = data["saldo_neto_efectivo"]
-            total_asignado_abierto = data["total_asignado_abierto"]
-            count_viaticos_abiertos = data["count_viaticos_abiertos"]
-            rows_agenda = data["rows_agenda"]
-
-            self.label_saldo_banco.config(text=format_currency(saldo_neto_banco))
-            self.label_saldo_efectivo.config(text=format_currency(saldo_neto_efectivo))
-            self.label_saldo_asignado.config(text=format_currency(total_asignado_abierto))
-            self.label_viaticos_activos.config(text=f"{count_viaticos_abiertos}")
+            self.label_saldo_banco.config(text=format_currency(data["saldo_neto_banco"]))
+            self.label_saldo_efectivo.config(text=format_currency(data["saldo_neto_efectivo"]))
+            self.label_saldo_asignado.config(text=format_currency(data["total_asignado_abierto"]))
+            self.label_viaticos_activos.config(text=f"{data['count_viaticos_abiertos']}")
 
             if self.user_level == 'admin' and hasattr(self, 'label_saldo_banco_fondos'):
-                self.label_saldo_banco_fondos.config(text=format_currency(saldo_neto_banco))
-                self.label_saldo_efectivo_fondos.config(text=format_currency(saldo_neto_efectivo))
+                self.label_saldo_banco_fondos.config(text=format_currency(data["saldo_neto_banco"]))
+                self.label_saldo_efectivo_fondos.config(text=format_currency(data["saldo_neto_efectivo"]))
 
             for i in self.tree_agenda.get_children(): self.tree_agenda.delete(i)
-            for row in rows_agenda:
+            for row in data["rows_agenda"]:
                 valores_formateados = (row[0], row[1], row[2], row[3], format_currency(row[4]))
                 self.tree_agenda.insert('', 'end', values=valores_formateados)
 
@@ -728,7 +763,12 @@ class AppControlViaticos(ttk.Window):
         if not id_viatico: return
 
         try:
-            facturas = self.db.get_galeria_data(id_viatico)
+            with self.db.crear_conexion() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT ruta_factura, concepto, monto FROM gastos_viaticos WHERE id_viatico = ? AND ruta_factura != 'N/A'",
+                    (id_viatico,))
+                facturas = cursor.fetchall()
 
             if not facturas:
                 ttk.Label(self.frame_galeria_thumbnails, text="No hay comprobantes de imagen para este viático.").pack(
@@ -767,7 +807,6 @@ class AppControlViaticos(ttk.Window):
                 fecha_corta = row[1].split(" ")[0]
                 valores_formateados = (row[0], fecha_corta, row[2], format_currency(row[3]), row[4])
                 self.tree_admin_ingresos.insert('', 'end', values=valores_formateados)
-
             aplicar_colores_tabla(self.tree_admin_ingresos)
 
             for i in self.tree_admin_viaticos.get_children(): self.tree_admin_viaticos.delete(i)
@@ -775,7 +814,6 @@ class AppControlViaticos(ttk.Window):
                 state_tag = 'closed' if row[5] == 'CERRADO' else ''
                 valores_formateados = (row[0], row[1], row[2], format_currency(row[3]), row[4], row[5])
                 self.tree_admin_viaticos.insert('', 'end', values=valores_formateados, tags=(state_tag,))
-
             aplicar_colores_tabla(self.tree_admin_viaticos)
 
         except Exception as e:
@@ -789,7 +827,10 @@ class AppControlViaticos(ttk.Window):
             ingreso_id = item_data['values'][0]
             if messagebox.askyesno("Confirmar Borrado", f"¿Eliminar el ingreso ID {ingreso_id}?"):
                 self.db.delete_ingreso(ingreso_id)
-                self.actualizar_toda_la_app()
+
+                id_viatico_actual = self.mapa_viaticos_visualizar.get(self.combo_viatico_visualizar.get())
+                self.actualizar_toda_la_app(id_viatico_a_seleccionar=id_viatico_actual)
+
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo eliminar el ingreso: {e}")
 
@@ -826,7 +867,10 @@ class AppControlViaticos(ttk.Window):
             self.entry_admin_viatico_nombre.delete(0, 'end');
             self.entry_admin_viatico_persona.delete(0, 'end');
             self.entry_admin_viatico_presupuesto.delete(0, 'end')
-            self.actualizar_toda_la_app()
+
+            id_viatico_actual = self.mapa_viaticos_visualizar.get(self.combo_viatico_visualizar.get())
+            self.actualizar_toda_la_app(id_viatico_a_seleccionar=id_viatico_actual)
+
             messagebox.showinfo("Éxito", f"Viático '{nombre}' creado.")
         except sqlite3.IntegrityError:
             messagebox.showerror("Error", "Ya existe un viático con ese nombre.")
@@ -836,9 +880,11 @@ class AppControlViaticos(ttk.Window):
             messagebox.showerror("Error", f"No se pudo crear el viático: {e}")
 
     def abrir_agenda_viaticos_popup(self):
-        # ... (Lógica de la agenda popup) ...
         agenda_window = Toplevel(self);
         agenda_window.title("Agenda de Viajes (Todos)")
+        agenda_window.transient(self)
+        agenda_window.grab_set()
+
         frame = ttk.Frame(agenda_window, padding="10");
         frame.pack(fill="both", expand=True)
         cols = ('Salida', 'Regreso', 'Nombre', 'Persona', 'Presupuesto', 'Estado')
@@ -852,9 +898,8 @@ class AppControlViaticos(ttk.Window):
         tree_agenda_popup.column('Estado', width=70, anchor='center')
         tree_agenda_popup.pack(fill="both", expand=True)
         try:
-            # Reutilizando el método de la DB si estuviera completo, aquí se haría la consulta:
-            # rows = self.db.get_agenda_completa_data()
-            pass  # Por simplicidad, se omite la carga de datos aquí.
+            # (Falta implementar esta consulta en la DB)
+            pass
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo cargar la agenda: {e}", parent=agenda_window)
 
@@ -881,7 +926,25 @@ class AppControlViaticos(ttk.Window):
 
             self.ventana_reembolso = Toplevel(self);
             self.ventana_reembolso.title(f"Cerrar Viático: {viatico_nombre}")
-            # ... (Resto de la UI de reembolso) ...
+            self.ventana_reembolso.transient(self)
+            self.ventana_reembolso.grab_set()
+
+            frame = ttk.Frame(self.ventana_reembolso, padding=20)
+            frame.pack()
+
+            ttk.Label(frame, text=f"Presupuesto: {format_currency(presupuesto)}").pack(pady=2)
+            ttk.Label(frame, text=f"Gastado: {format_currency(gastado)}").pack(pady=2)
+            ttk.Label(frame, text=f"Sobrante Esperado: {format_currency(sobrante_esperado)}",
+                      font=("-weight", "bold")).pack(pady=5)
+
+            ttk.Label(frame, text="Monto a Reembolsar (Devolver a Caja):").pack(pady=5)
+            entry_reembolso = ttk.Entry(frame)
+            entry_reembolso.pack()
+            entry_reembolso.insert(0, f"{sobrante_esperado:.2f}")
+
+            ttk.Button(frame, text="Confirmar Cierre y Reembolso", bootstyle=SUCCESS,
+                       command=lambda: self.procesar_reembolso(viatico_id, viatico_nombre, entry_reembolso,
+                                                               fuente)).pack(pady=10)
 
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo abrir la ventana de reembolso: {e}")
@@ -910,29 +973,58 @@ class AppControlViaticos(ttk.Window):
             messagebox.showerror("Error", f"No se pudo procesar el reembolso: {e}", parent=self.ventana_reembolso)
 
     def abrir_ventana_edicion_ingreso(self):
-        # ... (Lógica de la ventana de edición de ingresos) ...
-        pass
+        messagebox.showinfo("Próximamente", "La edición de ingresos aún no está implementada.")
 
     def guardar_edicion_ingreso(self, ingreso_id, entry_concepto, entry_monto, combo_fuente):
-        # ... (Lógica de guardar edición de ingresos) ...
         pass
 
     def abrir_ventana_edicion_viatico(self):
-        # ... (Lógica de la ventana de edición de viáticos) ...
-        pass
+        messagebox.showinfo("Próximamente", "La edición de viáticos aún no está implementada.")
 
     def guardar_edicion_viatico(self, viatico_id, entry_nombre, entry_persona, entry_presupuesto, cal_salida,
                                 cal_regreso, combo_fuente):
-        # ... (Lógica de guardar edición de viáticos) ...
         pass
 
-    def cargar_viaticos_dropdowns(self, event=None):
+    def cargar_viaticos_dropdowns(self, event=None, id_a_seleccionar=None):
         try:
             mostrar_cerrados = self.check_mostrar_cerrados_var.get()
             data = self.db.get_viaticos_dropdown_data(mostrar_cerrados)
 
-            # Lógica para popular los combos con los datos devueltos
-            # ...
+            self.mapa_viaticos_visualizar = {nombre: id_ for id_, nombre in data["visualizar"]}
+            self.mapa_viaticos_abiertos = {nombre: id_ for id_, nombre in data["abiertos_solo"]}
+            self.mapa_viaticos_galeria = {nombre: id_ for id_, nombre in data["todos"]}
+
+            nombres_visualizar = list(self.mapa_viaticos_visualizar.keys())
+            nombres_abiertos = list(self.mapa_viaticos_abiertos.keys())
+            nombres_galeria = list(self.mapa_viaticos_galeria.keys())
+
+            self.combo_viatico_visualizar["values"] = nombres_visualizar
+            self.combo_viatico_asignar["values"] = nombres_abiertos
+            self.combo_galeria_viatico["values"] = nombres_galeria
+
+            nombre_a_seleccionar = None
+            if id_a_seleccionar:
+                for nombre, id_ in self.mapa_viaticos_visualizar.items():
+                    if id_ == id_a_seleccionar:
+                        nombre_a_seleccionar = nombre
+                        break
+
+            if nombre_a_seleccionar:
+                self.combo_viatico_visualizar.set(nombre_a_seleccionar)
+            elif nombres_visualizar:
+                self.combo_viatico_visualizar.set(nombres_visualizar[0])
+            else:
+                self.combo_viatico_visualizar.set("")
+
+            if nombres_abiertos:
+                self.combo_viatico_asignar.set(nombres_abiertos[0])
+            else:
+                self.combo_viatico_asignar.set("")
+
+            if nombres_galeria:
+                self.combo_galeria_viatico.set(nombres_galeria[0])
+            else:
+                self.combo_galeria_viatico.set("")
 
             self.actualizar_vista_gastos()
 
@@ -983,7 +1075,10 @@ class AppControlViaticos(ttk.Window):
             self.entry_gasto_monto.delete(0, 'end')
             self.ruta_factura_seleccionada = None;
             self.label_factura_seleccionada.config(text="Factura: Ninguna")
-            self.actualizar_toda_la_app()
+
+            id_viatico_actual = self.mapa_viaticos_visualizar.get(self.combo_viatico_visualizar.get())
+            self.actualizar_toda_la_app(id_viatico_a_seleccionar=id_viatico_actual)
+
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo registrar el gasto: {e}")
 
@@ -1016,7 +1111,7 @@ class AppControlViaticos(ttk.Window):
                 if row[6] and row[6] != "N/A":
                     ruta_corta = os.path.basename(row[6])
                 valores_formateados = (row[0], row[1], row[2], format_currency(row[3]), row[4], row[5], ruta_corta)
-                self.tree_gastos.insert('', 'end', values=valores_formateados, tags=('gasto_row',))
+                self.tree_gastos.insert('', 'end', values=valores_formateados)
                 total_gastado += row[3]
 
             aplicar_colores_tabla(self.tree_gastos)
@@ -1056,7 +1151,6 @@ class AppControlViaticos(ttk.Window):
             item_data = self.tree_gastos.item(selected_item);
             gasto_id = item_data['values'][0]
 
-            # En el código original esta query estaba en la UI, ahora se llama al gestor de DB
             ruta_factura = self.db.get_factura_path(gasto_id)
 
             if not ruta_factura or ruta_factura[0] == "N/A":
@@ -1078,7 +1172,6 @@ class AppControlViaticos(ttk.Window):
             gasto_id = item_data['values'][0];
 
             if messagebox.askyesno("Confirmar Borrado", f"¿Eliminar el gasto ID {gasto_id}?"):
-                # Llamar al gestor de DB para eliminar y obtener la ruta a borrar
                 ruta_factura_a_borrar = self.db.delete_gasto(gasto_id)
 
                 if ruta_factura_a_borrar and ruta_factura_a_borrar != "N/A" and os.path.exists(ruta_factura_a_borrar):
@@ -1086,16 +1179,17 @@ class AppControlViaticos(ttk.Window):
                         os.remove(ruta_factura_a_borrar)
                     except Exception as e:
                         messagebox.showwarning("Error de Archivo", f"No se pudo borrar el archivo de factura: {e}")
-                self.actualizar_toda_la_app()
+
+                id_viatico_actual = self.mapa_viaticos_visualizar.get(self.combo_viatico_visualizar.get())
+                self.actualizar_toda_la_app(id_viatico_a_seleccionar=id_viatico_actual)
+
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo eliminar el gasto: {e}")
 
     def abrir_ventana_edicion_gasto(self):
-        # ... (Lógica de la ventana de edición de gastos) ...
-        pass
+        messagebox.showinfo("Próximamente", "La edición de gastos aún no está implementada.")
 
     def guardar_edicion_gasto(self, entry_concepto, entry_monto, combo_metodo, combo_facturado):
-        # ... (Lógica de guardar edición de gastos) ...
         pass
 
     def actualizar_graficas(self, event=None):
@@ -1128,6 +1222,25 @@ class AppControlViaticos(ttk.Window):
                                            bbox_to_anchor=(1, 0, 0.5, 1), labelcolor=fg_color)
                     self.ax_grafica.set_title("Gasto Total por Viático");
                     [autotext.set_color('white') for autotext in autotexts]
+
+                elif tipo_grafica == "Gasto Total por Persona":
+                    data = df.groupby('persona_asignada')['monto'].sum()
+                    wedges, texts, autotexts = self.ax_grafica.pie(data, autopct='%1.1f%%', startangle=90,
+                                                                   textprops={'color': fg_color})
+                    self.ax_grafica.legend(wedges, data.index, title="Personas", loc="center left",
+                                           bbox_to_anchor=(1, 0, 0.5, 1), labelcolor=fg_color)
+                    self.ax_grafica.set_title("Gasto Total por Persona");
+                    [autotext.set_color('white') for autotext in autotexts]
+
+                elif tipo_grafica == "Gasto por Método de Pago":
+                    data = df.groupby('metodo_pago')['monto'].sum()
+                    wedges, texts, autotexts = self.ax_grafica.pie(data, autopct='%1.1f%%', startangle=90,
+                                                                   textprops={'color': fg_color})
+                    self.ax_grafica.legend(wedges, data.index, title="Métodos", loc="center left",
+                                           bbox_to_anchor=(1, 0, 0.5, 1), labelcolor=fg_color)
+                    self.ax_grafica.set_title("Gasto por Método de Pago");
+                    [autotext.set_color('white') for autotext in autotexts]
+
                 elif tipo_grafica == "Gasto Total por Mes":
                     df['fecha'] = pd.to_datetime(df['fecha']);
                     data = df.set_index('fecha').resample('M')['monto'].sum()
@@ -1135,7 +1248,6 @@ class AppControlViaticos(ttk.Window):
                     data.plot(kind='bar', ax=self.ax_grafica, rot=45)
                     self.ax_grafica.set_title("Gastos Totales por Mes");
                     self.ax_grafica.set_ylabel("Total Gastado ($)")
-                # ... (resto de tipos de gráfica) ...
 
             else:
                 self.ax_grafica.text(0.5, 0.5, "Sin datos", ha='center', va='center', color=fg_color);
@@ -1174,7 +1286,8 @@ class AppControlViaticos(ttk.Window):
                 return
 
             nombre_viatico = info_viatico[0]
-            nombre_archivo = f"Comprobante_Viatico_{nombre_viatico.replace(' ', '_')}.pdf"
+            nombre_limpio = "".join(c for c in nombre_viatico if c.isalnum() or c in (' ', '.', '_')).rstrip()
+            nombre_archivo = f"Comprobante_Viatico_{nombre_limpio.replace(' ', '_')}.pdf"
 
             self.reports.generar_pdf_comprobante(nombre_archivo, info_viatico, rows_gastos)
 

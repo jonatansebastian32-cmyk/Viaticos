@@ -4,7 +4,7 @@ import datetime
 import pandas as pd
 from contextlib import contextmanager
 import os
-
+import hashlib  # ¡Importante para la seguridad!
 
 class DatabaseManager:
     """Maneja toda la comunicación con la base de datos SQLite."""
@@ -37,96 +37,86 @@ class DatabaseManager:
                 cursor = conn.cursor()
                 cursor.execute("""
                                CREATE TABLE IF NOT EXISTS caja_principal
-                               (
-                                   id
-                                   INTEGER
-                                   PRIMARY
-                                   KEY,
-                                   fecha
-                                   TEXT,
-                                   concepto
-                                   TEXT,
-                                   monto
-                                   REAL,
-                                   fuente
-                                   TEXT
-                                   NOT
-                                   NULL
-                                   DEFAULT
-                                   'Banco'
-                               )
+                               (id INTEGER PRIMARY KEY, fecha TEXT, concepto TEXT,
+                                monto REAL, fuente TEXT NOT NULL DEFAULT 'Banco')
                                """)
                 cursor.execute("""
                                CREATE TABLE IF NOT EXISTS viaticos
-                               (
-                                   id
-                                   INTEGER
-                                   PRIMARY
-                                   KEY,
-                                   fecha_creacion
-                                   TEXT,
-                                   nombre_viatico
-                                   TEXT
-                                   UNIQUE,
-                                   persona_asignada
-                                   TEXT,
-                                   presupuesto_asignado
-                                   REAL,
-                                   fecha_salida
-                                   TEXT,
-                                   fecha_regreso
-                                   TEXT,
-                                   estado
-                                   TEXT
-                                   NOT
-                                   NULL
-                                   DEFAULT
-                                   'ABIERTO',
-                                   fuente_presupuesto
-                                   TEXT
-                                   NOT
-                                   NULL
-                                   DEFAULT
-                                   'Banco'
-                               )
+                               (id INTEGER PRIMARY KEY, fecha_creacion TEXT, nombre_viatico TEXT UNIQUE,
+                                persona_asignada TEXT, presupuesto_asignado REAL, fecha_salida TEXT,
+                                fecha_regreso TEXT, estado TEXT NOT NULL DEFAULT 'ABIERTO',
+                                fuente_presupuesto TEXT NOT NULL DEFAULT 'Banco')
                                """)
                 cursor.execute("""
                                CREATE TABLE IF NOT EXISTS gastos_viaticos
-                               (
-                                   id
-                                   INTEGER
-                                   PRIMARY
-                                   KEY,
-                                   id_viatico
-                                   INTEGER,
-                                   fecha
-                                   TEXT,
-                                   concepto
-                                   TEXT,
-                                   monto
-                                   REAL,
-                                   metodo_pago
-                                   TEXT,
-                                   facturado
-                                   TEXT,
-                                   ruta_factura
-                                   TEXT,
-                                   FOREIGN
-                                   KEY
-                               (
-                                   id_viatico
-                               ) REFERENCES viaticos
-                               (
-                                   id
-                               ) ON DELETE CASCADE
-                                   )
+                               (id INTEGER PRIMARY KEY, id_viatico INTEGER, fecha TEXT, concepto TEXT,
+                                monto REAL, metodo_pago TEXT, facturado TEXT, ruta_factura TEXT,
+                                FOREIGN KEY(id_viatico) REFERENCES viaticos (id) ON DELETE CASCADE)
                                """)
                 cursor.execute("CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)")
                 cursor.execute("INSERT OR IGNORE INTO config (key, value) VALUES ('admin_name', 'Administrador')")
+
+                # --- NUEVA TABLA DE USUARIOS ---
+                cursor.execute("""
+                               CREATE TABLE IF NOT EXISTS usuarios
+                               (id INTEGER PRIMARY KEY,
+                                usuario TEXT UNIQUE NOT NULL,
+                                hash_password TEXT NOT NULL,
+                                rol TEXT NOT NULL DEFAULT 'user')
+                               """)
         except Exception as e:
             raise Exception(f"No se pudo inicializar la base de datos: {e}")
 
+    # --- NUEVAS FUNCIONES DE USUARIO ---
+    def _hash_password(self, password):
+        """Genera un hash SHA-256 de la contraseña."""
+        return hashlib.sha256(password.encode('utf-8')).hexdigest()
+
+    def registrar_usuarios_iniciales(self):
+        """Añade usuarios admin y user por defecto SÓLO si no existen."""
+        try:
+            with self.crear_conexion() as conn:
+                cursor = conn.cursor()
+
+                # Intentar insertar admin
+                try:
+                    hash_admin = self._hash_password("admin123")
+                    cursor.execute("INSERT OR IGNORE INTO usuarios (usuario, hash_password, rol) VALUES (?, ?, ?)",
+                                   ("admin", hash_admin, "admin"))
+                except sqlite3.IntegrityError:
+                    pass # El usuario admin ya existe
+
+                # Intentar insertar user
+                try:
+                    hash_user = self._hash_password("user123")
+                    cursor.execute("INSERT OR IGNORE INTO usuarios (usuario, hash_password, rol) VALUES (?, ?, ?)",
+                                   ("user", hash_user, "user"))
+                except sqlite3.IntegrityError:
+                    pass # El usuario user ya existe
+
+        except Exception as e:
+            print(f"Error al registrar usuarios iniciales: {e}")
+
+    def verificar_login(self, usuario, password):
+        """Verifica el login contra la base de datos. Devuelve el rol si es exitoso, None si falla."""
+        with self.crear_conexion() as conn:
+            cursor = conn.cursor()
+            hash_ingresado = self._hash_password(password)
+
+            cursor.execute("SELECT rol, hash_password FROM usuarios WHERE usuario = ?", (usuario,))
+            result = cursor.fetchone()
+
+            if result:
+                rol_db, hash_db = result
+                if hash_db == hash_ingresado:
+                    return rol_db # Éxito: devuelve 'admin' o 'user'
+
+            return None # Falla: usuario no existe o contraseña incorrecta
+
     # --- MÉTODOS CRUD Y CONSULTAS ---
+    # ... (El resto del archivo es idéntico, no lo pego por brevedad) ...
+    # (Pega el resto de tu database_manager.py aquí,
+    # desde 'get_config' hasta el final)
 
     # Configuración
     def get_config(self):
@@ -317,6 +307,12 @@ class DatabaseManager:
             cursor.execute(query, tuple(params))
             rows_gastos = cursor.fetchall()
             return info_viatico, rows_gastos
+
+    def get_factura_path(self, gasto_id):
+        with self.crear_conexion() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT ruta_factura FROM gastos_viaticos WHERE id = ?", (gasto_id,))
+            return cursor.fetchone()
 
     def get_grafica_data(self, tipo_grafica):
         with self.crear_conexion() as conn:
